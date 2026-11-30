@@ -13,7 +13,7 @@ import logging
 import sys
 from pathlib import Path
 from urllib import error, request
-from notify.root import send_notify
+from notify import notify as send_notify
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -31,7 +31,8 @@ class AiAsk:
         self.model = ai_cfg.get("model", "deepseek-flash")
         self.max_tokens = int(ai_cfg.get("max_tokens", 2000))
         self.timeout = int(ai_cfg.get("timeout", 60))
-        self.system_prompt = ai_cfg.get("system_prompt", "")
+        self.image_system_prompt = ai_cfg.get("image_system_prompt", "")
+        self.text_system_prompt = ai_cfg.get("text_system_prompt", "")
         log.info("初始化AI完畢")
 
     # 使用標準庫 urllib 呼叫 OpenAI 相容 API, 不需要安裝 openai 庫
@@ -65,7 +66,7 @@ class AiAsk:
         resp = self._post_json(f"{self.base_url}/chat/completions", {
             "model": self.model,
             "messages": [
-                {"role": "system", "content": self.system_prompt},
+                {"role": "system", "content": self.image_system_prompt},
                 {
                     "role": "user",
                     "content": [
@@ -80,7 +81,21 @@ class AiAsk:
             ],
             "max_tokens": self.max_tokens,
         })
-        log.info(f"{self.model} 回復成功")
+        log.info(f"{self.model} 回覆成功")
+        return resp["choices"][0]["message"]["content"]
+
+    def text_content(self, content: str) -> str:
+        """只送文字給 AI，回傳回覆。不涉及圖片。"""
+        log.info(f"發送文字給 {self.model}...")
+        resp = self._post_json(f"{self.base_url}/chat/completions", {
+            "model": self.model,
+            "messages": [
+                {"role": "system", "content": self.text_system_prompt},
+                {"role": "user", "content": content},
+            ],
+            "max_tokens": self.max_tokens,
+        })
+        log.info(f"{self.model} 回覆成功")
         return resp["choices"][0]["message"]["content"]
 
 if __name__ == '__main__':
@@ -88,4 +103,9 @@ if __name__ == '__main__':
     logging.basicConfig(level=logging.INFO, stream=sys.stdout, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
     with open(BASE_DIR / "config.yaml", "r", encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
-    AiAsk(cfg).image()
+    # AiAsk(cfg).image()
+    l = ['堆疊', '问题: 出现Chrome的次数是几次, 如果出现, 内容是什么', 'WeChat', 'TikTok CN', '11月30日 星期一 下午12:43', '11月30日 週一', '12', '43', 'FlClash', 'WeChat（分身）', 'BiliBili', '週一 21:00', '使用 Chrome 搜尋', 'Chrome', '使用 Google 搜尋', 'QQ', 'PDD', '@YouTube', '美团', 'LocalSend', '番茄免费小说', 'Gmail', 'Gemini', '網易雲音樂', 'Termux', 'Chrome（分身）', 'DeepSeek', '支付寶', 'Tailscale', '資料夾： 資料夾', 'MT管理器']
+    content = ", ".join(f"({x})" for x in l)
+    print(content, "\n")
+    ai_resp = AiAsk(cfg).text_content(content)
+    print(ai_resp)
