@@ -1,6 +1,8 @@
 import logging
+import time
 import yaml
 from pathlib import Path
+from ai import AiAsk
 
 class MainError(Exception):
     pass
@@ -45,16 +47,11 @@ def load_config_file(config_path: Path) -> dict:
 class CapAsk:
     def __init__(self):
         self.cfg = None
-        self.file_full_path = None
-        self.load_base()
+        self.tmp_image_path = None
+        self.tmp_xml_path = None
+        self._load_base()
 
-    def reload_config(self):
-        """
-        重新讀取並加載配置文件.
-        """
-        self.load_base()
-
-    def load_base(self) -> None:
+    def _load_base(self) -> None:
         """
         加載基礎配置選項, 包含:
         - 重新加載Yaml 配置數據
@@ -64,18 +61,62 @@ class CapAsk:
         cfg_screencap = (self.cfg.get("screencap", {'save_dir': 'tmp', 'file_name': 'screen.png'}))
         dir_path = Path(cfg_screencap.get("save_dir", "tmp")).resolve()                 # 截圖檔案路徑
         dir_path.mkdir(parents=True, exist_ok=True)
-        self.file_full_path = dir_path / cfg_screencap.get("file_name", "screen.png")   # 截圖檔案路徑 + 名稱
-
-    def screencap(self) -> None:
-        """對手機畫面進行截圖"""
-        from screencap.root import screencap
-        screencap(self.file_full_path)
+        self.tmp_image_path = dir_path / cfg_screencap.get("file_name", "screen.png")   # 截圖檔案路徑 + 名稱
 
     def send_notify(self, message: str) -> None:
-        """通過通知將答案發送給手機"""
+        """
+        通過通知將答案發送給手機
+        :param message: 通知的訊息
+        """
         from notify import notify
         notify(self.cfg.get("notify_title", ""), message)
 
+
+    def screencap(self) -> None:
+        """對手機畫面進行截圖"""
+        from screencap.root import screencap as r
+        from screencap.uniautomator import screencap as u
+
+        self.send_notify("等待DeepSeek 回覆中...")
+        content = ", ".join(f"({x})" for x in u())
+        log.info(content)
+        ai_result = ask_ai.text_content(content)
+        self.send_notify(ai_result)
+
+
+    def on_press(self, line) -> None:
+        """
+        當設定的按鍵為按下後執行一次的內容
+        :param line: 按下的狀態
+        """
+        t1 = time.time()
+        self.screencap()
+        log.info(f"本次消耗时间: {time.time() - t1}")
+
+
+    def run(self) -> None:
+        """循環等待按鍵的按下"""
+        import re
+        import subprocess
+
+        _EVENT_PATTERN = re.compile(r"\b(KEY_VOLUMEUP|KEY_VOLUMEDOWN)\s+DOWN\b")
+        while True:
+            try:
+                pro = subprocess.Popen(
+                    ["adb", "shell", "getevent -l"],
+                    stdout=subprocess.PIPE,
+                    text=True,
+                    bufsize=1,
+                )
+                for line in pro.stdout:
+                    if _EVENT_PATTERN.search(line):
+                        pro.kill()
+                        pro.wait()
+                        subprocess.run(["termux-vibrate", "-d", "500"])
+                        self.on_press(line)
+            except Exception as e:
+                log.info(f"出错，2秒后重试: {e}")
+                time.sleep(2)
 
 # ----------------------------------------------------------------------
 # 程式進入點
@@ -83,14 +124,5 @@ class CapAsk:
 if __name__ == '__main__':
     capask = CapAsk()
     load_logging(debug=bool(capask.cfg.get("debug", False)))
-
-    if capask.cfg.get("root") == 0:
-        print("UniAutomator")
-    elif capask.cfg.get("root") == 1:
-        capask.send_notify("aaa")
-    else:
-        raise MainError(f"{capask.file_full_path}")
-
-
-    # # 進入大循環
-    # loop(cfg.get("volume_wait_time", 5))
+    ask_ai = AiAsk(capask.cfg)
+    capask.run()

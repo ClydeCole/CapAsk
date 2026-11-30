@@ -8,18 +8,16 @@ class XMLError(RuntimeError):
     pass
 
 BOUNDS = re.compile(r'\[(-?\d+),(-?\d+)]\[(-?\d+),(-?\d+)]')
-XML_PATH =  Path("/sdcard/window_dump.xml")
+XML_PATH = Path("/data/local/tmp/window_dump.xml")
 
     # raise XMLError(f"你的yaml 配置檔案 device:{device} 選項配置錯誤, 請檢查配置文件")
 
-def get_screen_texts(device: int, binary: str = "adb", serial: str = "") -> list[str]:
-    """回傳目前螢幕上的所有文字 (由上到下, 由左到右, 已去重).
-    :param device: yaml 配置項的device: 選擇. 1/2
+def screencap(binary: str = "adb", serial: str = "") -> list[str]:
+    """回傳目前螢幕上的所有文字
     :param serial: adb 設備序列號. 同時接多台手機時才需要指定, 留空代表讓adb 自己選擇
-    :param binary: adb 執行檔名稱或完整路徑.
-    :return: 文字清單, 例如 ["設定", "Wi-Fi", "藍牙"].
+    :param binary: adb 執行檔名稱或完整路徑
+    :return: 文字列表, 例如 ["設定", "Wi-Fi", "藍牙"]
     """
-    # xml_r, xml_l = get_xml_path(device)
 
     # 1. 創建adb 命令
     cmd = [binary]
@@ -27,22 +25,17 @@ def get_screen_texts(device: int, binary: str = "adb", serial: str = "") -> list
         cmd = [binary, "-s", serial]
 
     # 2. 叫手機產生XML 檔案, 儲存到XML_PATH
-    dump = subprocess.run(
+    subprocess.run(
         cmd + ["shell", "uiautomator", "dump", str(XML_PATH)],
         capture_output=True, text=True, check=True
     )
 
-    # 3. 將產生的XML 檔案, 丟給解析
-
-    if device == 2:
-        # 如果程序是在電腦上執行, 則將手機上的XML 檔案的內容複製到電腦傳輸給_parse_xml
-        dump = subprocess.run(
-            cmd + ["exec-out", "cat", str(XML_PATH)],
-            capture_output=True, text=True, check=True
-        ).stdout
-        return _parse_xml(dump)
-    # 一臺設備情況
-    return _parse_xml(dump.stdout)
+    # 3. 將手機上XML 檔案的內容讀取出來, 傳輸給_parse_xml 解析
+    dump = subprocess.run(
+        cmd + ["exec-out", "cat", str(XML_PATH)],
+        capture_output=True, text=True, check=True
+    ).stdout
+    return _parse_xml(dump)
 
 def _parse_xml(xml: str) -> list[str]:
     """把 UI 階層 XML 轉成文字清單."""
@@ -66,5 +59,4 @@ def _parse_xml(xml: str) -> list[str]:
     return list(dict.fromkeys(text for _, text in items))
 
 if __name__ == '__main__':
-    all_texts = get_screen_texts(device=2, binary="adb")
-    print("\n".join(all_texts))
+    print(screencap())
