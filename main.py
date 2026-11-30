@@ -51,6 +51,9 @@ class CapAsk:
         self.tmp_xml_path = None
         self._load_base()
 
+        cfg_ai = self.cfg.get("ai")
+        self.ai_model = cfg_ai.get("model")
+
     def _load_base(self) -> None:
         """
         加載基礎配置選項, 包含:
@@ -77,11 +80,26 @@ class CapAsk:
         from screencap.root import screencap as r
         from screencap.uniautomator import screencap as u
 
-        self.send_notify("等待DeepSeek 回覆中...")
-        content = ", ".join(f"({x})" for x in u())
-        log.info(content)
-        ai_result = ask_ai.text_content(content)
+        t_sc = time.time()
+        log.info("正在獲取屏幕數據中")
+        self.send_notify("獲取屏幕數據中...")
+        content = ", ".join(f"({x})" for x in u()) # 獲取屏幕數據
+        print("--------------------")
+        log.info(f"屏幕數據: {content}")
+        print("--------------------\n")
+        t_sc_use = time.time() - t_sc
+
+        t_ai = time.time()
+        log.info(f"正在等待{self.ai_model} 回覆中")
+        self.send_notify(f"等待{self.ai_model} 回覆中...")
+        ai_result = ask_ai.text_content(content) # 獲取AI 回覆
+        log.info(f"{self.ai_model} 回復內容: {ai_result}\n")
         self.send_notify(ai_result)
+        t_ai_use = time.time() - t_ai
+
+        log.info(f"獲取屏幕數據消耗时间: {t_sc_use:.3f}s")
+        log.info(f"等待AI 回覆消耗時間: {t_ai_use:.3f}s")
+
 
 
     def on_press(self, line) -> None:
@@ -89,9 +107,11 @@ class CapAsk:
         當設定的按鍵為按下後執行一次的內容
         :param line: 按下的狀態
         """
-        t1 = time.time()
+        t = time.time()
         self.screencap()
-        log.info(f"本次消耗时间: {time.time() - t1}")
+        log.info(f"本次回答消耗时间: {time.time() - t:.3f}s")
+
+        print("\n========================================\n")
 
 
     def run(self) -> None:
