@@ -42,7 +42,7 @@ def run_adb_pair(ip, port, code):
     """執行adb pair 並自動輸入驗證碼"""
     cmd = ["adb", "pair", f"{ip}:{port}"]
     try:
-        proc = subprocess.Popen(
+        proc = subprocess.run(
             cmd,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,

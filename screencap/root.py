@@ -9,6 +9,11 @@ class ScreenError(RuntimeError):
     pass
 
 def screencap(save_file_full_path) -> None:
+    """
+    將圖片截圖下來, 並保存到指定路徑
+    :param save_file_full_path: 圖片臨時存儲路徑
+    :return: None
+    """
     cmd = ["su", "-c", "screencap", "-p", f"{save_file_full_path}"]
     start = time.time()
     log.info("執行截圖")
