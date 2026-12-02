@@ -1,4 +1,5 @@
 import logging
+import subprocess
 import time
 import yaml
 from pathlib import Path
@@ -82,7 +83,7 @@ class CapAsk:
 
         t_sc = time.time()
         log.info("正在獲取屏幕數據中")
-        self.send_notify("獲取屏幕數據中...")
+        subprocess.run(["termux-vibrate", "-d", "250"])
         content = ", ".join(f"({x})" for x in u()) # 獲取屏幕數據
         print("--------------------")
         log.info(f"屏幕數據: {content}")
@@ -91,7 +92,7 @@ class CapAsk:
 
         t_ai = time.time()
         log.info(f"正在等待{self.ai_model} 回覆中")
-        self.send_notify(f"等待{self.ai_model} 回覆中...")
+        subprocess.run(["termux-vibrate", "-d", "250"])
         ai_result = ask_ai.text_content(content) # 獲取AI 回覆
         log.info(f"{self.ai_model} 回復內容: {ai_result}\n")
         self.send_notify(ai_result)
@@ -117,7 +118,6 @@ class CapAsk:
     def run(self) -> None:
         """循環等待按鍵的按下"""
         import re
-        import subprocess
 
         _EVENT_PATTERN = re.compile(r"\b(KEY_VOLUMEUP|KEY_VOLUMEDOWN)\s+DOWN\b")
         while True:
