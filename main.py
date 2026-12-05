@@ -54,12 +54,13 @@ def restart_program():
 class CapAsk:
     def __init__(self):
         self.cfg = None
-        self.tmp_image_path = None
-        self.tmp_xml_path = None
+        self.img_save_path = None
+        self.xml_save_path = None
+        self.module = 1
         self._load_base()
 
-        cfg_ai = self.cfg.get("ai")
-        self.ai_model = cfg_ai.get("model")
+        cfg_ai = self.cfg.get("ai", {})
+        self.ai_model = cfg_ai.get("model", "deepseek-flash")
 
     def _load_base(self) -> None:
         """
@@ -67,11 +68,17 @@ class CapAsk:
         - 重新加載Yaml 配置數據
         - 重新加載文件保存路徑
         """
-        self.cfg = load_config_file(CONFIG_FILE)                                        # CONFIG 檔案
-        cfg_screencap = (self.cfg.get("screencap", {'save_dir': 'tmp', 'file_name': 'screen.png'}))
-        dir_path = Path(cfg_screencap.get("save_dir", "tmp")).resolve()                 # 截圖檔案路徑
-        dir_path.mkdir(parents=True, exist_ok=True)
-        self.tmp_image_path = dir_path / cfg_screencap.get("file_name", "screen.png")   # 截圖檔案路徑 + 名稱
+        self.cfg = load_config_file(CONFIG_FILE) # CONFIG 檔案
+        _cfg_tmp_save = self.cfg.get("tmp_save", {})
+        self.img_save_path = _cfg_tmp_save.get("img_save_path", "tmp/screen.png")
+        self.xml_save_path = _cfg_tmp_save.get("xml_save_path", "/data/local/tmp/screen_dump.xml")
+
+        _module = self.cfg.get("module")
+        if not isinstance(_module, int) or isinstance(_module, bool):
+            raise SystemExit("module 必須是整數 0, 1, 2")
+        if _module not in (0, 1, 2):
+            raise SystemExit("module 必須是 0, 1, 2")
+        self.module = int(_module)
 
     def send_notify(self, message: str) -> None:
         """
@@ -81,33 +88,36 @@ class CapAsk:
         from notify import notify
         notify(self.cfg.get("notify_title", ""), message)
 
-
     def screencap(self) -> None:
         """對手機畫面進行截圖"""
-        from screencap.root import screencap as r
-        from screencap.uniautomator import screencap as u
+        if self.module == 0:
+            from screencap.root import screencap as r
+        else:
+            from screencap.uniautomator import screencap as u
 
-        t_sc = time.time()
-        log.info("正在獲取屏幕數據中")
-        subprocess.run(["termux-vibrate", "-d", "250"])
-        content = ", ".join(f"({x})" for x in u()) # 獲取屏幕數據
-        print("--------------------")
-        log.info(f"屏幕數據: {content}")
-        print("--------------------\n")
-        t_sc_use = time.time() - t_sc
+            t_sc = time.time()
+            log.info("正在獲取屏幕數據中")
+            subprocess.run(["termux-vibrate", "-d", "250"])
+            content = ", ".join(
+                f"({x})" for x in u(
+                    xml_save_path=self.xml_save_path,
+                )
+            ) # 獲取屏幕數據
+            print("--------------------")
+            log.info(f"屏幕數據: {content}")
+            print("--------------------\n")
+            t_sc_use = time.time() - t_sc
 
-        t_ai = time.time()
-        log.info(f"正在等待{self.ai_model} 回覆中")
-        subprocess.run(["termux-vibrate", "-d", "250"])
-        ai_result = ask_ai.text_content(content) # 獲取AI 回覆
-        log.info(f"{self.ai_model} 回復內容: {ai_result}\n")
-        self.send_notify(ai_result)
-        t_ai_use = time.time() - t_ai
+            t_ai = time.time()
+            log.info(f"正在等待{self.ai_model} 回覆中")
+            subprocess.run(["termux-vibrate", "-d", "250"])
+            ai_result = ask_ai.text_content(content) # 獲取AI 回覆
+            log.info(f"{self.ai_model} 回復內容: {ai_result}\n")
+            self.send_notify(ai_result)
+            t_ai_use = time.time() - t_ai
 
-        log.info(f"獲取屏幕數據消耗时间: {t_sc_use:.3f}s")
-        log.info(f"等待AI 回覆消耗時間: {t_ai_use:.3f}s")
-
-
+            log.info(f"獲取屏幕數據消耗时间: {t_sc_use:.3f}s")
+            log.info(f"等待AI 回覆消耗時間: {t_ai_use:.3f}s")
 
     def on_press(self, line) -> None:
         """
@@ -119,7 +129,6 @@ class CapAsk:
         log.info(f"本次回答消耗时间: {time.time() - t:.3f}s")
 
         print("\n========================================\n")
-
 
     def run(self) -> None:
         """循環等待按鍵的按下"""
@@ -155,7 +164,6 @@ if __name__ == '__main__':
         from updater import check_and_update
         if check_and_update():
             restart_program()
-
     ask_ai = AiAsk(capask.cfg)
     capask.run()
 

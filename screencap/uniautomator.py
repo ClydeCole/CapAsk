@@ -8,14 +8,16 @@ class XMLError(RuntimeError):
     pass
 
 BOUNDS = re.compile(r'\[(-?\d+),(-?\d+)]\[(-?\d+),(-?\d+)]')
-XML_PATH = Path("/data/local/tmp/window_dump.xml")
 
-    # raise XMLError(f"你的yaml 配置檔案 device:{device} 選項配置錯誤, 請檢查配置文件")
-
-def screencap(binary: str = "adb", serial: str = "") -> list[str]:
+def screencap(
+        binary: str = "adb",
+        serial: str = "",
+        xml_save_path: str = "/data/local/tmp/screen_dump.xml",
+    ) -> list[str]:
     """回傳目前螢幕上的所有文字
     :param serial: adb 設備序列號. 同時接多台手機時才需要指定, 留空代表讓adb 自己選擇
     :param binary: adb 執行檔名稱或完整路徑
+    :param xml_save_path: 手機上暫存XML 的檔案路徑
     :return: 文字列表, 例如 ["設定", "Wi-Fi", "藍牙"]
     """
 
@@ -24,15 +26,15 @@ def screencap(binary: str = "adb", serial: str = "") -> list[str]:
     if serial:
         cmd = [binary, "-s", serial]
 
-    # 2. 叫手機產生XML 檔案, 儲存到XML_PATH
+    # 2. 叫手機產生XML 檔案, 儲存到 xml_path
     subprocess.run(
-        cmd + ["shell", "uiautomator", "dump", str(XML_PATH)],
+        cmd + ["shell", "uiautomator", "dump", xml_save_path],
         capture_output=True, text=True, check=True
     )
 
     # 3. 將手機上XML 檔案的內容讀取出來, 傳輸給_parse_xml 解析
     dump = subprocess.run(
-        cmd + ["exec-out", "cat", str(XML_PATH)],
+        cmd + ["exec-out", "cat", xml_save_path],
         capture_output=True, text=True, check=True
     ).stdout
     return _parse_xml(dump)

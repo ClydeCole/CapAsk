@@ -24,15 +24,16 @@ class AiError(RuntimeError):
 
 class AiAsk:
     def __init__(self, cfg: dict):
-        ai_cfg = cfg.get("ai", {})
+        _ai_cfg = cfg.get("ai", {})
 
-        self.api_key = ai_cfg.get("api_key", "")
-        self.base_url = ai_cfg.get("base_url", "https://api.deepseek.com").rstrip("/")
-        self.model = ai_cfg.get("model", "deepseek-flash")
-        self.max_tokens = int(ai_cfg.get("max_tokens", 2000))
-        self.timeout = int(ai_cfg.get("timeout", 60))
-        self.image_system_prompt = ai_cfg.get("image_system_prompt", "")
-        self.text_system_prompt = ai_cfg.get("text_system_prompt", "")
+        self.api_key = _ai_cfg.get("api_key", "")
+        self.base_url = _ai_cfg.get("base_url", "https://api.deepseek.com").rstrip("/")
+        self.model = _ai_cfg.get("model", "deepseek-flash")
+        self.max_tokens = int(_ai_cfg.get("max_tokens", 2000))
+        self.timeout = int(_ai_cfg.get("timeout", 60))
+        self.image_system_prompt = _ai_cfg.get("image_system_prompt", "")
+        self.text_system_prompt = _ai_cfg.get("text_system_prompt", "")
+
         log.info("初始化AI完畢")
 
     # 使用標準庫 urllib 呼叫 OpenAI 相容 API, 不需要安裝 openai 庫
@@ -54,10 +55,14 @@ class AiAsk:
         except (error.URLError, TimeoutError) as e:
             raise AiError("AI 請求發送失敗, 請檢查你的網路或者API KEY") from e
 
-    def image(self):
+    def image(self, img_save_path):
+        # tmp_dir = Path(tmp_cfg.get("save_dir", "tmp"))
+        # img_save_path = tmp_dir if tmp_dir.is_absolute() else BASE_DIR / tmp_dir
+        # img_file_name = tmp_cfg.get("image_file_name", "screen.png")
+
         # 直接讀取二進制並發送
         log.info(f"將圖片上傳{self.model}...")
-        with open(BASE_DIR / "tmp" / "screen.png", "rb") as f:
+        with open(Path(img_save_path), "rb") as f:
             b64_image = base64.b64encode(f.read()).decode("utf-8")
 
         log.info(f"等待{self.model} 的回復")
