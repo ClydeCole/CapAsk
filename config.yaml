@@ -1,24 +1,15 @@
 debug: false
+auto_update: true
+# 模式 0 : Termux Root
+# 模式 1 : Termux ADB
+# 模式 2 : PC ADB
+module: 1
 
-# 如果是Termux 運行選擇 1
-# 如果是adb 連接電腦運行選擇 2
-device: 1
-# 擁有root 權限選擇 1
-# 未擁有root 權限選擇 0
-root: 1
-
-volume_wait_time: 5
-
-adb:
-  binary: adb
-  # 設備adb 序列號
-  serial: ""
-
-screencap:
-  # 保存的路徑, 默認為./tmp
-  save_dir: tmp
+tmp_save:
+  # 保存的路徑
   # 保存的文件名
-  file_name: screen.png
+  img_save_path: tmp/screen.png
+  xml_save_path: /data/local/tmp/screen_dump.xml
 
 notify_title: "AI 回復: "
 
@@ -27,9 +18,8 @@ ai:
   api_key: sk-xxx
   base_url: https://api.deepseek.com
   model: deepseek-flash
-  # 每回合token 上限, 默認2000(需要優化提示詞, 讓AI 別思考太多).
-  # max_tokens 越多, AI 智商更高.
-  max_tokens: 4000
+  # 每回合token 上限
+  max_tokens: 6000
   # AI 等待回復 超時時間
   timeout: 60
   # 系統提示詞
