@@ -1,3 +1,4 @@
+import sys
 import logging
 import subprocess
 import time
@@ -44,6 +45,11 @@ def load_config_file(config_path: Path) -> dict:
         raise SystemExit(f"配置檔格式錯誤: {e}") from e
     return config_data
 
+def restart_program():
+    """重啟程序"""
+    subprocess.Popen([sys.executable] + sys.argv)
+    time.sleep(0.2)
+    sys.exit(0)
 
 class CapAsk:
     def __init__(self):
@@ -144,5 +150,12 @@ class CapAsk:
 if __name__ == '__main__':
     capask = CapAsk()
     load_logging(debug=bool(capask.cfg.get("debug", False)))
+
+    if bool(capask.cfg.get("auto_update", True)):
+        from updater import check_and_update
+        if check_and_update():
+            restart_program()
+
     ask_ai = AiAsk(capask.cfg)
     capask.run()
+
