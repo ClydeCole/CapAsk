@@ -60,15 +60,15 @@ def capture(
             log.info(f"截圖完畢, 消耗時間: {time.time() - start:.4f}s")
 
     except OSError as e:
-        raise DeviceError(f"无法启动 adb: {e}") from e
+        raise DeviceError(f"無法啟動 adb: {e}") from e
     except subprocess.TimeoutExpired as e:
-        raise DeviceError(f"screencap 超时(10s): {e}") from e
+        raise DeviceError(f"screencap 超時(10s): {e}") from e
 
-    # (3) 返回码非 0 = 失败（手机没连上、设备状态不对等）
+    # (3) 返回碼非 0 = 失敗（手機沒連上、設備狀態不對等）
     if proc.returncode != 0:
         raise DeviceError(
-            f"screencap 失败 (exit={proc.returncode})，"
-            f"先确认 adb devices 里 state=device"
+            f"screencap 失敗 (exit={proc.returncode})，"
+            f"先確認 adb devices 內的 state=device"
         )
 
 if __name__ == '__main__':

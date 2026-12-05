@@ -33,7 +33,7 @@ def input_code(prompt):
         value = input(prompt).strip()
         if len(value) == 6 and value.isdigit():
             return value
-        print("验证码无效（必须是 6 位数字），请重新输入\n")
+        print("驗證碼無效（必須是 6 位數字），請重新輸入\n")
 
 def run_adb_pair(ip, port, code):
     """執行adb pair 並自動輸入驗證碼"""
