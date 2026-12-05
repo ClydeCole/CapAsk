@@ -14,4 +14,7 @@ tmp/
 # 機密(api_key 等)
 *.env
 
+# macOS
+.DS_Store
+
 # 配置文件
