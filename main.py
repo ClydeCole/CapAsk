@@ -1,3 +1,4 @@
+import os
 import sys
 import logging
 import subprocess
@@ -46,10 +47,13 @@ def load_config_file(config_path: Path) -> dict:
     return config_data
 
 def restart_program():
-    """重啟程序"""
-    subprocess.Popen([sys.executable] + sys.argv)
-    time.sleep(0.2)
-    sys.exit(0)
+    """重啟程序, 並在下次啟動跳過自動更新"""
+    # 載入環境變量, 下次啟動檢測到擁有環境變量跳過更新檢查
+    os.environ["CAPASK_SKIP_UPDATE"] = "1"
+    sys.stdout.flush()
+    sys.stderr.flush()
+    # 直接替換目前程序，避免先回到 shell 再啟動子程序
+    os.execv(sys.executable, [sys.executable, *sys.argv])
 
 class CapAsk:
     def __init__(self):
@@ -183,10 +187,14 @@ if __name__ == '__main__':
     capask = CapAsk()
     load_logging(debug=bool(capask.cfg.get("debug", False)))
 
-    if bool(capask.cfg.get("auto_update", True)):
-        from updater import check_and_update
+    skip_update = os.environ.pop("CAPASK_SKIP_UPDATE", "") == "1" # 如果帶有env 則skip_update 為True
+    if not skip_update and bool(capask.cfg.get("auto_update", True)): # skip_update 為False 和 自動更新更新為True
+        from updater import check_and_update # 檢查更新並且重啟程序
         if check_and_update():
             restart_program()
+    elif skip_update: # 如果skip_update 為True 則跳過更新
+        log.info("已重新啟動，跳過本次更新檢查")
+
     ask_ai = AiAsk(capask.cfg)
     capask.run()
 
