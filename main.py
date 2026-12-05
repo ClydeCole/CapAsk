@@ -70,7 +70,11 @@ class CapAsk:
         """
         self.cfg = load_config_file(CONFIG_FILE) # CONFIG 檔案
         _cfg_tmp_save = self.cfg.get("tmp_save", {})
-        self.img_save_path = _cfg_tmp_save.get("img_save_path", "tmp/screen.png")
+        _img_path =Path(_cfg_tmp_save.get("img_save_path", "tmp/screen.png"))
+        if not _img_path.is_absolute():
+            _img_path = CONFIG_FILE.parent / _img_path
+        _img_path.parent.mkdir(parents=True, exist_ok=True)
+        self.img_save_path = _img_path
         self.xml_save_path = _cfg_tmp_save.get("xml_save_path", "/data/local/tmp/screen_dump.xml")
 
         _module = self.cfg.get("module")
@@ -80,6 +84,12 @@ class CapAsk:
             raise SystemExit("module 必須是 0, 1, 2")
         self.module = int(_module)
 
+        # 判斷使用哪種方式獲取螢幕
+        if self.module == 0 or self.module == 2:
+            raise SystemExit("暫未完善, 請使用 module: 1 運行程序")
+        else:
+            self._capture = self._capture_adb
+
     def send_notify(self, message: str) -> None:
         """
         通過通知將答案發送給手機
@@ -88,36 +98,50 @@ class CapAsk:
         from notify import notify
         notify(self.cfg.get("notify_title", ""), message)
 
+    # _capture 對手機畫面進行截圖
+    def _capture_root(self) -> None:
+        from screencap.root import screencap as r
+        r(img_save_path=self.img_save_path)
+        return None
+    def _capture_adb(self) -> str:
+        from screencap.uniautomator import screencap as u
+        log.info("正在獲取螢幕數據中")
+        content = ", ".join(
+            f"({x})" for x in u(
+                xml_save_path=self.xml_save_path,
+            )
+        )  # 獲取螢幕數據
+        print("--------------------")
+        log.info(f"螢幕數據: {content}")
+        print("--------------------\n")
+        return content
+
     def screencap(self) -> None:
-        """對手機畫面進行截圖"""
-        if self.module == 0:
-            from screencap.root import screencap as r
-        else:
-            from screencap.uniautomator import screencap as u
+        """取得目前螢幕內容並執行答題流程"""
+        t_sc = time.time()
+        subprocess.run(["termux-vibrate", "-d", "500"])
+        # module 為：Termux ADB 以及 PC ADB 的時候，執行 _capture_adb()
+        # module 為：root 的時候，使用獲取圖片的方式，執行 _capture_root()
+        content = self._capture()
+        # self._capture() 是 ADB 獲取的文字時，則會返回 content
+        # self._capture() 是 root 獲取的圖片時，則 content 為 None
 
-            t_sc = time.time()
-            log.info("正在獲取屏幕數據中")
-            subprocess.run(["termux-vibrate", "-d", "250"])
-            content = ", ".join(
-                f"({x})" for x in u(
-                    xml_save_path=self.xml_save_path,
-                )
-            ) # 獲取屏幕數據
-            print("--------------------")
-            log.info(f"屏幕數據: {content}")
-            print("--------------------\n")
-            t_sc_use = time.time() - t_sc
+        t_ai = time.time()
+        log.info(f"正在等待{self.ai_model} 回覆中")
+        subprocess.run(["termux-vibrate", "-d", "250"])
+        if content:  # 如果有內容, 執行文字詢問 AI
+            ai_result = ask_ai.text_content(content)  # 獲取AI 回覆
+        elif content is None:  # 如果為None, 執行圖片詢問 AI
+            ai_result = ask_ai.image(img_save_path=self.img_save_path)
+        else: # ADB 有執行，但沒有取得文字
+            log.warning("未取得螢幕文字，略過本次答題")
+            self.send_notify("未取得螢幕文字")
+            return
+        log.info(f"{self.ai_model} 回復內容: {ai_result}\n")
+        self.send_notify(ai_result)
 
-            t_ai = time.time()
-            log.info(f"正在等待{self.ai_model} 回覆中")
-            subprocess.run(["termux-vibrate", "-d", "250"])
-            ai_result = ask_ai.text_content(content) # 獲取AI 回覆
-            log.info(f"{self.ai_model} 回復內容: {ai_result}\n")
-            self.send_notify(ai_result)
-            t_ai_use = time.time() - t_ai
-
-            log.info(f"獲取屏幕數據消耗时间: {t_sc_use:.3f}s")
-            log.info(f"等待AI 回覆消耗時間: {t_ai_use:.3f}s")
+        log.info(f"獲取螢幕數據消耗時間: {time.time() - t_sc:.3f}s")
+        log.info(f"等待AI 回覆消耗時間: {time.time() - t_ai:.3f}s")
 
     def on_press(self, line) -> None:
         """
@@ -126,7 +150,7 @@ class CapAsk:
         """
         t = time.time()
         self.screencap()
-        log.info(f"本次回答消耗时间: {time.time() - t:.3f}s")
+        log.info(f"本次回答消耗時間: {time.time() - t:.3f}s")
 
         print("\n========================================\n")
 
@@ -147,10 +171,9 @@ class CapAsk:
                     if _EVENT_PATTERN.search(line):
                         pro.kill()
                         pro.wait()
-                        subprocess.run(["termux-vibrate", "-d", "500"])
                         self.on_press(line)
             except Exception as e:
-                log.info(f"出错，2秒后重试: {e}")
+                log.info(f"出錯，2 秒後重試: {e}")
                 time.sleep(2)
 
 # ----------------------------------------------------------------------

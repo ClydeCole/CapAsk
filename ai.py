@@ -62,7 +62,7 @@ class AiAsk:
 
         # 直接讀取二進制並發送
         log.info(f"將圖片上傳{self.model}...")
-        with open(Path(img_save_path), "rb") as f:
+        with open(img_save_path, "rb") as f:
             b64_image = base64.b64encode(f.read()).decode("utf-8")
 
         log.info(f"等待{self.model} 的回復")
