@@ -18,7 +18,7 @@ MERGE_TIMEOUT = 60
 def _git(*args, timeout=30):
     """執行git 指令, 失敗時回傳 None"""
     env = os.environ.copy()
-    env["GIT_TERMINAL_PROMPT"] = "0"  # 避免卡在帳號密碼輸入
+    env["GIT_TERMINAL_PROMPT"] = "0" # 避免卡在帳號密碼輸入
 
     try:
         return subprocess.run(

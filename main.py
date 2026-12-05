@@ -7,6 +7,7 @@ import yaml
 from pathlib import Path
 from ai import AiAsk
 
+
 class MainError(Exception):
     pass
 
@@ -74,7 +75,7 @@ class CapAsk:
         """
         self.cfg = load_config_file(CONFIG_FILE) # CONFIG 檔案
         _cfg_tmp_save = self.cfg.get("tmp_save", {})
-        _img_path =Path(_cfg_tmp_save.get("img_save_path", "tmp/screen.png"))
+        _img_path = Path(_cfg_tmp_save.get("img_save_path", "tmp/screen.png"))
         if not _img_path.is_absolute():
             _img_path = CONFIG_FILE.parent / _img_path
         _img_path.parent.mkdir(parents=True, exist_ok=True)
@@ -107,6 +108,7 @@ class CapAsk:
         from screencap.root import screencap as r
         r(img_save_path=self.img_save_path)
         return None
+
     def _capture_adb(self) -> str:
         from screencap.uniautomator import screencap as u
         log.info("正在獲取螢幕數據中")
@@ -114,7 +116,7 @@ class CapAsk:
             f"({x})" for x in u(
                 xml_save_path=self.xml_save_path,
             )
-        )  # 獲取螢幕數據
+        ) # 獲取螢幕數據
         print("--------------------")
         log.info(f"螢幕數據: {content}")
         print("--------------------\n")
@@ -133,9 +135,9 @@ class CapAsk:
         t_ai = time.time()
         log.info(f"正在等待{self.ai_model} 回覆中")
         subprocess.run(["termux-vibrate", "-d", "250"])
-        if content:  # 如果有內容, 執行文字詢問 AI
-            ai_result = ask_ai.text_content(content)  # 獲取AI 回覆
-        elif content is None:  # 如果為None, 執行圖片詢問 AI
+        if content: # 如果有內容, 執行文字詢問 AI
+            ai_result = ask_ai.text_content(content) # 獲取AI 回覆
+        elif content is None: # 如果為None, 執行圖片詢問 AI
             ai_result = ask_ai.image(img_save_path=self.img_save_path)
         else: # ADB 有執行，但沒有取得文字
             log.warning("未取得螢幕文字，略過本次答題")

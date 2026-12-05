@@ -6,9 +6,9 @@ auto_update: true
 module: 1
 
 tmp_save:
-  # 保存的路徑
-  # 保存的文件名
+  # 本機截圖完整路徑
   img_save_path: tmp/screen.png
+  # 手機上的UI XML 暫存路徑
   xml_save_path: /data/local/tmp/screen_dump.xml
 
 notify_title: "AI 回復: "

@@ -15,7 +15,7 @@ def get_default_serial(binary: str = "adb") -> str:
     except Exception as exc:
         raise DeviceError(f"無法執行{binary} devices: {exc}") from exc
 
-    lines = res.stdout.strip().splitlines()[1:]  # 跳過第一行 "List of devices attached"
+    lines = res.stdout.strip().splitlines()[1:] # 跳過第一行 "List of devices attached"
     devices = []
     for line in lines:
         parts = line.strip().split()
