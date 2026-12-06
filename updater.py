@@ -103,6 +103,25 @@ def _backup_config() -> tuple[bool, bytes | None]:
     log.info("已備份config.yaml (%d bytes)", len(data))
     return True, data
 
+def _restore_config(data: bytes | None) -> bool:
+    """
+    將備份的 config.yaml 內容寫回.
+    :param data: 先前備份的內容; None 表示原本沒有config.yaml
+    :return: True 表示成功或不需要還原
+    """
+    if data is None:
+        return True
+
+    config_path = ROOT / "config.yaml"
+    try:
+        config_path.write_bytes(data)
+    except OSError as exc:
+        log.warning("無法還原 config.yaml: %s", exc)
+        return False
+
+    log.info("已還原 config.yaml")
+    return True
+
 def _can_apply_update() -> bool:
     """確認暫存版本是本地版本的後代 (只檢查, 不套用)"""
     if not _has_pending_update():
@@ -219,6 +238,62 @@ def check_and_download() -> bool:
         return False
 
     log.info(f"已下載更新到 {UPDATE_DIR}: {local_sha[:8]} -> {downloaded_sha[:8]}")
+    return True
+
+
+def apply_pending_update() -> bool:
+    """
+    將tmp/updater/ 內已下載的版本套用到目前專案.
+    使用git fetch + git reset --hard, 效果等同強制更新到該版本.
+    config.yaml 會在套用後還原成本地版本.
+    :return: True 表示已套用, False 表示沒有暫存或套用失敗
+    """
+    log.info("Start: apply_pending_update()")
+    if not _can_apply_update():
+        return False
+
+    # 獲取當前分支
+    branch_result = _git("rev-parse", "--abbrev-ref", "HEAD")
+    if branch_result is None or branch_result.returncode != 0:
+        log.warning("無法取得目前分支, 跳過套用")
+        return False
+    branch = branch_result.stdout.strip()
+    if not branch or branch == "HEAD":
+        log.warning("目前是detached HEAD, 跳過套用")
+        return False
+
+    # 獲取暫存的SHA
+    downloaded_sha = _get_downloaded_commit_sha()
+    if downloaded_sha is None:
+        return False
+
+    # 備份config.yaml
+    backup_ok, config_data = _backup_config()
+    if not backup_ok:
+        return False
+
+    log.info("正在套用更新: %s", downloaded_sha[:8])
+    # 從暫存路徑獲取更新
+    # git -C ./ fetch ./tmp/updater/ [現在所在的branch name]
+    fetch = _git("fetch", str(UPDATE_DIR), branch)
+    if fetch is None or fetch.returncode != 0:
+        log.warning("git fetch 失敗: %s", fetch.stderr.strip() if fetch else "未知錯誤")
+        return False
+
+    # 強制覆蓋本地
+    reset = _git("reset", "--hard", "FETCH_HEAD")
+    if reset is None or reset.returncode != 0:
+        log.warning("git reset 失敗: %s", reset.stderr.strip() if reset else "未知錯誤")
+        _restore_config(config_data)
+        return False
+
+    # 還原config.yaml
+    if not _restore_config(config_data):
+        log.warning("更新已套用, 但config.yaml 還原失敗; 保留暫存以便下次重試")
+        return False
+
+    _cleanup_update_dir()
+    log.info("更新套用完成: %s", downloaded_sha[:8])
     return True
 
 
