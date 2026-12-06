@@ -7,6 +7,7 @@
 
 import logging
 import os
+import re
 import shutil
 import subprocess
 import yaml
@@ -182,6 +183,83 @@ def _merge_config(local_data: bytes | None) -> bool:
     log.info("已合併config.yaml")
     return True
 
+def _has_breaking_change(local_sha: str, new_sha: str) -> bool:
+    """檢查更新範圍內是否有破壞性commit (標題含 !)."""
+    # 取得local..new 之間所有commit 的標題
+    result = _git("log", "--format=%s", f"{local_sha}..{new_sha}", cwd=UPDATE_DIR)
+    if result is None or result.returncode != 0:
+        log.warning("無法檢查破壞性變更, 當作一般更新")
+        return False
+
+    # 符合type(scope)!: 或type!: 的標題
+    pattern = re.compile(r"^[^(]+(\([^)]*\))?!:")
+    for subject in result.stdout.splitlines():
+        subject = subject.strip()
+        if pattern.match(subject):
+            # 只要任何一個commit 有 ! 就算破壞性更新
+            log.info("偵測到破壞性變更: %s", subject)
+            return True
+    return False
+
+def _get_api_key(config_data: bytes | None) -> str | None:
+    """從本地config.yaml 備份中取出ai.api_key."""
+    if not config_data:
+        return None
+
+    try:
+        cfg = yaml.safe_load(config_data.decode("utf-8")) or {}
+    except (UnicodeDecodeError, yaml.YAMLError):
+        log.warning("無法讀取本地api_key")
+        return None
+
+    if not isinstance(cfg, dict):
+        return None
+    # config 結構: ai.api_key
+    ai_cfg = cfg.get("ai")
+    if not isinstance(ai_cfg, dict):
+        return None
+    api_key = ai_cfg.get("api_key")
+    return api_key if isinstance(api_key, str) and api_key else None
+
+def _reset_config_keep_api_key(local_data: bytes | None) -> bool:
+    """破壞性更新: 使用新版本config.yaml, 但保留本地ai.api_key."""
+    config_path = BASE_DIR / "config.yaml"
+    if not config_path.is_file():
+        # 新版本沒有config.yaml -> 至少保留本地設定
+        return _restore_config(local_data)
+
+    api_key = _get_api_key(local_data)
+    # 以新版本config 為基底
+    try:
+        new_cfg = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        log.warning("無法讀取新版本config.yaml: %s", exc)
+        return False
+
+    if not isinstance(new_cfg, dict):
+        log.warning("新版本config.yaml 格式不是字典")
+        return False
+
+    # 只把本地api_key 補回去, 其他設定使用新版本
+    if api_key is not None:
+        ai_cfg = new_cfg.get("ai")
+        if not isinstance(ai_cfg, dict):
+            ai_cfg = {}
+            new_cfg["ai"] = ai_cfg
+        ai_cfg["api_key"] = api_key
+
+    try:
+        config_path.write_text(
+            yaml.safe_dump(new_cfg, allow_unicode=True, sort_keys=False),
+            encoding="utf-8",
+        )
+    except OSError as exc:
+        log.warning("無法寫回重置後的 config.yaml: %s", exc)
+        return False
+
+    log.info("已重置config.yaml, 保留本地api_key 設定")
+    return True
+
 def _can_apply_update() -> bool:
     """確認暫存版本是本地版本的後代 (只檢查, 不套用)"""
     if not _has_pending_update():
@@ -305,7 +383,7 @@ def apply_pending_update() -> bool:
     """
     將tmp/updater/ 內已下載的版本套用到目前專案.
     使用git fetch + git reset --hard, 效果等同強制更新到該版本.
-    config.yaml 會在套用後還原成本地版本.
+    一般更新會合併config.yaml; 破壞性更新會重置並保留本地api_key.
     :return: True 表示已套用, False 表示沒有暫存或套用失敗
     """
     log.info("Start: apply_pending_update()")
@@ -322,12 +400,22 @@ def apply_pending_update() -> bool:
         log.warning("目前是detached HEAD, 跳過套用")
         return False
 
+    # 獲取本地版本, 用來檢查更新範圍內是否有破壞性變更
+    local_sha = _get_local_commit_sha()
+    if local_sha is None:
+        return False
+
     # 獲取暫存的SHA
     downloaded_sha = _get_downloaded_commit_sha()
     if downloaded_sha is None:
         return False
 
-    # 先備份本地config.yaml, 套用後要用來合併
+    # 檢查更新範圍內是否有破壞性commit (標題含 !)
+    breaking = _has_breaking_change(local_sha, downloaded_sha)
+    if breaking:
+        log.info("此次更新包含破壞性變更, config.yaml 將重置並保留api_key 設定")
+
+    # 先備份本地config.yaml, 套用後要用來合併或保留api_key
     backup_ok, config_data = _backup_config()
     if not backup_ok:
         return False
@@ -347,9 +435,15 @@ def apply_pending_update() -> bool:
         _restore_config(config_data)
         return False
 
-    # 合併config.yaml: 本地值優先, 補上新版本新增的設定
-    if not _merge_config(config_data):
-        log.warning("更新已套用, 但config.yaml 合併失敗; 保留暫存以便下次重試")
+    # 一般更新: 合併 config.yaml (本地值優先)
+    # 破壞性更新: 重置 config.yaml, 只保留本地 api_key
+    if breaking:
+        config_ok = _reset_config_keep_api_key(config_data)
+    else:
+        config_ok = _merge_config(config_data)
+
+    if not config_ok:
+        log.warning("更新已套用, 但config.yaml 處理失敗; 保留暫存以便下次重試")
         return False
 
     # 成功後才清除暫存; 失敗時保留以便下次重試
