@@ -1,28 +1,32 @@
 """
 雲端更新檢查.
-只做fast-forward 更新, 不會覆蓋本地提交.
+
+只負責檢查遠端是否有新版本, 並下載到tmp/updater/ 暫存.
+不會直接修改目前的工作目錄, 真正的套用留到下一次啟動時處理.
 """
 
 import logging
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
 log = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parent
+UPDATE_DIR = ROOT / "tmp" / "updater"
 REPO_URL = "https://github.com/ClydeCole/CapAsk.git"
-FETCH_TIMEOUT = 30
-MERGE_TIMEOUT = 60
+GIT_TIMEOUT = 30
+CLONE_TIMEOUT = 180
 
-def _git(*args, timeout=30):
+def _git(*args, timeout=GIT_TIMEOUT, cwd=ROOT):
     """執行git 指令, 失敗時回傳 None"""
     env = os.environ.copy()
-    env["GIT_TERMINAL_PROMPT"] = "0" # 避免卡在帳號密碼輸入
+    env["GIT_TERMINAL_PROMPT"] = "0"  # 避免卡在帳號密碼輸入
 
     try:
         return subprocess.run(
-            ["git", "-C", str(ROOT), *args],
+            ["git", "-C", str(cwd), *args],
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -38,58 +42,109 @@ def _git(*args, timeout=30):
         log.warning("執行git 失敗: %s", exc)
         return None
 
+def _cleanup_update_dir() -> None:
+    """移除暫存目錄 (下載失敗或無法更新時使用)"""
+    log.info("Start: _cleanup_update_dir()")
+    if not UPDATE_DIR.exists():
+        return
+    try:
+        shutil.rmtree(UPDATE_DIR)
+    except OSError as e:
+        log.warning("無法清理暫存目錄 %s: %s", UPDATE_DIR, e)
 
-def check_and_update() -> bool:
+def check_and_download() -> bool:
     """
-    從倉庫檢查目前分支是否有新提交, 有就fast-forward 拉取.
-    :return: True 表示有更新, False 表示已是最新或更新失敗
+    檢查目前分支是否有新提交, 有就下載到tmp/updater/ 下
+    下載後的目錄會包含 .git/, 供下次啟動時套用.
+    :return: True 表示有更新且已下載, False 表示已是最新或下載失敗
     """
+    # 已經有等待套用的更新, 不要重複下載覆蓋
+    log.info("Start: check_and_download()")
+    if (UPDATE_DIR / ".git").is_dir():
+        log.info("已有待套用的更新: %s", UPDATE_DIR)
+        return False
+
+    # 或取一下branch 名稱, 返回subprocess.CompletedProcess 物件
     branch = _git("rev-parse", "--abbrev-ref", "HEAD")
     if branch is None or branch.returncode != 0:
         log.warning("無法取得目前分支, 跳過更新")
         return False
 
-    branch = branch.stdout.strip()
+    # 獲取當前分支名稱
+    branch = branch.stdout.strip()  # 拿輸出, strip 格式化下
     if branch == "HEAD":
         log.warning("目前是detached HEAD, 跳過自動更新")
         return False
+    log.info(f"Branch: {branch}")
 
-    fetch = _git("fetch", "--quiet", REPO_URL, branch, timeout=FETCH_TIMEOUT)
-    if fetch is None:
-        return False
-    if fetch.returncode != 0:
-        log.warning("git fetch 失敗: %s", fetch.stderr.strip())
-        return False
-
+    # 或取本地分支Commit SHA 哈希值
     local = _git("rev-parse", "HEAD")
-    remote_rev = _git("rev-parse", "FETCH_HEAD")
-    if local is None or remote_rev is None:
+    if local is None or local.returncode != 0:
+        log.warning("無法取得本地版本")
         return False
-    if local.returncode != 0 or remote_rev.returncode != 0:
-        log.warning("無法取得本地或遠端版本")
-        return False
-
     local_sha = local.stdout.strip()
-    remote_sha = remote_rev.stdout.strip()
+    log.info(f"Local SHA: {local_sha[:8]}")
 
+    # 先查詢遠端分支指向的提交, 避免沒有更新時仍然下載整個倉庫
+    remote = _git("ls-remote", REPO_URL, f"refs/heads/{branch}")
+    if remote is None:
+        return False
+    if remote.returncode != 0:
+        log.warning("git ls-remote失敗: %s", remote.stderr.strip())
+        return False
+
+    # 分割成多行, 遠端的Commit SHA 在第0 位
+    remote_lines = remote.stdout.strip().splitlines()
+    if not remote_lines:
+        log.warning("遠端找不到分支: %s", branch)
+        return False
+    remote_sha = remote_lines[0].split()[0]
+    log.info(f"Remote SHA: {remote_sha[:8]}")
+
+    # 檢查本地和遠端的Commit SHA 是否相同
     if local_sha == remote_sha:
         log.info("已是最新版本")
         return False
 
-    # 只有遠端是本地後代時才更新, 避免覆蓋本地提交
-    ancestor = _git("merge-base", "--is-ancestor", local_sha, remote_sha)
+    # 這裡只會剩下不完整的殘留 (含完整.git 的更新已在上面返回).
+    # git clone 要求目標目錄不存在或為空, 先清掉才能重新下載.
+    _cleanup_update_dir()
+    try:
+        UPDATE_DIR.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        log.warning("無法建立暫存目錄 %s: %s", UPDATE_DIR.parent, exc)
+        return False
+
+    # clone 倉庫
+    log.info(f"Clone {REPO_URL} in to {UPDATE_DIR}")
+    clone = _git(
+        "clone", "--quiet", "--single-branch", "--branch", branch,
+        REPO_URL, str(UPDATE_DIR),
+        timeout=CLONE_TIMEOUT,
+    )
+    if clone is None or clone.returncode != 0:
+        log.warning("git clone 失敗: %s", clone.stderr.strip() if clone else "未知錯誤")
+        _cleanup_update_dir()
+        return False
+
+    # 以實際下載到的提交為準 (查詢與下載之間遠端可能又有新的提交)
+    downloaded_head = _git("rev-parse", "HEAD", cwd=UPDATE_DIR)
+    if downloaded_head is None or downloaded_head.returncode != 0:
+        log.warning("無法取得暫存版本")
+        _cleanup_update_dir()
+        return False
+    downloaded_sha = downloaded_head.stdout.strip()
+    log.info(f"downloaded_sha: {downloaded_sha}")
+
+    # 只有遠端是本地後代時才保留, 避免覆蓋本地提交
+    log.info("Check ancestor")
+    ancestor = _git("merge-base", "--is-ancestor", local_sha, downloaded_sha, cwd=UPDATE_DIR)
     if ancestor is None or ancestor.returncode != 0:
-        log.warning("本地有未推送的提交, 跳過自動更新")
+        log.warning("本地有未推送的提交或遠端已變更, 跳過自動更新")
+        _cleanup_update_dir()
         return False
 
-    merge = _git("merge", "--ff-only", remote_sha, timeout=MERGE_TIMEOUT)
-    if merge is None:
-        return False
-    if merge.returncode != 0:
-        log.warning("git merge 失敗: %s", merge.stderr.strip())
-        return False
-
-    log.info("更新成功: %s -> %s", local_sha[:8], remote_sha[:8])
+    log.info(f"已下載更新到 {UPDATE_DIR}: {local_sha[:8]} -> {downloaded_sha[:8]}")
     return True
 
 
@@ -99,5 +154,5 @@ if __name__ == "__main__":
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
         datefmt="%H:%M:%S",
     )
-    updated = check_and_update()
-    print("有更新, 程式碼已拉取" if updated else "沒有更新")
+    updated = check_and_download()
+    print("有更新, 已下載到暫存目錄" if updated else "沒有更新")
