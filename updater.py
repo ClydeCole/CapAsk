@@ -61,6 +61,25 @@ def _has_pending_update() -> bool:
     log.info("沒有待套用的更新")
     return False
 
+def _backup_config() -> tuple[bool, bytes | None]:
+    """
+    讀取本地config.yaml 並回傳內容.
+    :return: (是否成功, 內容); 檔案不存在時成功且內容為 None
+    """
+    config_path = ROOT / "config.yaml"
+    if not config_path.is_file():
+        log.info("找不到config.yaml, 略過備份")
+        return True, None
+
+    try:
+        data = config_path.read_bytes()
+    except OSError as exc:
+        log.warning("無法讀取config.yaml: %s", exc)
+        return False, None
+
+    log.info("已備份config.yaml (%d bytes)", len(data))
+    return True, data
+
 def check_and_download() -> bool:
     """
     檢查目前分支是否有新提交, 有就下載到tmp/updater/ 下
