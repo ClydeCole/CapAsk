@@ -52,6 +52,15 @@ def _cleanup_update_dir() -> None:
     except OSError as e:
         log.warning("無法清理暫存目錄 %s: %s", UPDATE_DIR, e)
 
+def _has_pending_update() -> bool:
+    """檢查tmp/updater/.git 是否存在 (只檢查, 不套用)"""
+    if (UPDATE_DIR / ".git").is_dir():
+        log.info("發現待套用的更新: %s", UPDATE_DIR)
+        return True
+
+    log.info("沒有待套用的更新")
+    return False
+
 def check_and_download() -> bool:
     """
     檢查目前分支是否有新提交, 有就下載到tmp/updater/ 下
