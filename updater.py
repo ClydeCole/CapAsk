@@ -102,6 +102,15 @@ def _backup_config() -> tuple[bool, bytes | None]:
         log.warning("無法讀取config.yaml: %s", exc)
         return False, None
 
+    # 另外保留一份實體備份, 方便使用者找回原本的設定
+    backup_path = BASE_DIR / "tmp" / "config.yaml.bak"
+    try:
+        backup_path.parent.mkdir(parents=True, exist_ok=True)
+        backup_path.write_bytes(data)
+        log.info("已備份config.yaml 到 %s", backup_path)
+    except OSError as exc:
+        log.warning("無法寫入config.yaml.bak: %s", exc)
+
     log.info("已備份config.yaml (%d bytes)", len(data))
     return True, data
 
