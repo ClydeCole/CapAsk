@@ -1,4 +1,3 @@
-import os
 import sys
 import logging
 import subprocess
@@ -14,7 +13,8 @@ class MainError(Exception):
 # ----------------------------------------------------------------------
 # 全域設定
 # ----------------------------------------------------------------------
-CONFIG_FILE = Path(__file__).resolve().parent / "config.yaml"
+BASE_DIR = Path(__file__).resolve().parent
+CONFIG_FILE = BASE_DIR / "config.yaml"
 log = logging.getLogger("main")
 
 # ----------------------------------------------------------------------
@@ -47,14 +47,23 @@ def load_config_file(config_path: Path) -> dict:
         raise SystemExit(f"配置檔格式錯誤: {e}") from e
     return config_data
 
-def restart_program():
-    """重啟程序, 並在下次啟動跳過自動更新"""
-    # 載入環境變量, 下次啟動檢測到擁有環境變量跳過更新檢查
-    os.environ["CAPASK_SKIP_UPDATE"] = "1"
-    sys.stdout.flush()
-    sys.stderr.flush()
-    # 直接替換目前程序，避免先回到 shell 再啟動子程序
-    os.execv(sys.executable, [sys.executable, *sys.argv])
+def start_updater() -> None:
+    """
+    在背景啟動一個全新的進程執行updater.py
+    主程序不等待其結束, 也不接收其輸出
+    """
+    try:
+        subprocess.Popen( # Popen 一個後臺
+            [sys.executable, str(BASE_DIR / "updater.py")],
+            cwd=str(BASE_DIR),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True, # 脫離目前終端/進程組
+        )
+        log.info("已啟動背景更新檢查")
+    except OSError as e:
+        log.warning(f"啟動更新程序失敗: {e}")
 
 class CapAsk:
     def __init__(self):
@@ -189,13 +198,10 @@ if __name__ == '__main__':
     capask = CapAsk()
     load_logging(debug=bool(capask.cfg.get("debug", False)))
 
-    skip_update = os.environ.pop("CAPASK_SKIP_UPDATE", "") == "1" # 如果帶有env 則skip_update 為True
-    if not skip_update and bool(capask.cfg.get("auto_update", True)): # skip_update 為False 和 自動更新更新為True
-        from updater import check_and_update # 檢查更新並且重啟程序
-        if check_and_update():
-            restart_program()
-    elif skip_update: # 如果skip_update 為True 則跳過更新
-        log.info("已重新啟動，跳過本次更新檢查")
+    if bool(capask.cfg.get("auto_update", True)):
+        start_updater()
+    else:
+        log.info("auto_update 已關閉，跳過自動更新")
 
     ask_ai = AiAsk(capask.cfg)
     capask.run()
