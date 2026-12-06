@@ -9,17 +9,18 @@ import logging
 import os
 import shutil
 import subprocess
+import yaml
 from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-ROOT = Path(__file__).resolve().parent
-UPDATE_DIR = ROOT / "tmp" / "updater"
+BASE_DIR = Path(__file__).resolve().parent
+UPDATE_DIR = BASE_DIR / "tmp" / "updater"
 REPO_URL = "https://github.com/ClydeCole/CapAsk.git"
 GIT_TIMEOUT = 30
 CLONE_TIMEOUT = 180
 
-def _git(*args, timeout=GIT_TIMEOUT, cwd=ROOT):
+def _git(*args, timeout=GIT_TIMEOUT, cwd=BASE_DIR):
     """執行git 指令, 失敗時回傳 None"""
     env = os.environ.copy()
     env["GIT_TERMINAL_PROMPT"] = "0"  # 避免卡在帳號密碼輸入
@@ -89,7 +90,7 @@ def _backup_config() -> tuple[bool, bytes | None]:
     讀取本地config.yaml 並回傳內容.
     :return: (是否成功, 內容); 檔案不存在時成功且內容為 None
     """
-    config_path = ROOT / "config.yaml"
+    config_path = BASE_DIR / "config.yaml"
     if not config_path.is_file():
         log.info("找不到config.yaml, 略過備份")
         return True, None
@@ -112,7 +113,7 @@ def _restore_config(data: bytes | None) -> bool:
     if data is None:
         return True
 
-    config_path = ROOT / "config.yaml"
+    config_path = BASE_DIR / "config.yaml"
     try:
         config_path.write_bytes(data)
     except OSError as exc:
@@ -120,6 +121,65 @@ def _restore_config(data: bytes | None) -> bool:
         return False
 
     log.info("已還原 config.yaml")
+    return True
+
+def _merge_dict(base: dict, override: dict) -> dict:
+    """
+    遞迴合併兩個dict, override 的值優先.
+    key 的順序以base 為主; 只存在於override 的key 會加到最後.
+    :param base: 新版本config
+    :param override: 本地config
+    :return config 的dick 數據
+    """
+    result = dict(base) # 先複製新版本, 保留新版本的key 順序
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(result.get(key), dict):
+            # 兩邊都是dict -> 繼續往下合併
+            result[key] = _merge_dict(result[key], value)
+        else:
+            # 本地有這個key -> 覆蓋掉新版本的值; 本地獨有 -> 新增到最後
+            result[key] = value
+    return result
+
+def _merge_config(local_data: bytes | None) -> bool:
+    """
+    將reset 後的新config.yaml 與本地備份合併.
+    :param local_data: 本地原本的config.yaml 內容
+    :return: True表示成功
+    """
+    if local_data is None:
+        # 本地沒有config.yaml -> 直接保留reset 後的新版本
+        return True
+
+    config_path = BASE_DIR / "config.yaml"
+
+    try:
+        # 讀取本地與新版本的YAML
+        local_cfg = yaml.safe_load(local_data.decode("utf-8")) or {}
+        new_cfg = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        # 解析失敗 -> 放棄合併, 直接保留本地原始內容
+        log.warning("無法合併config.yaml, 保留本地版本: %s", exc)
+        return _restore_config(local_data)
+
+    if not isinstance(local_cfg, dict) or not isinstance(new_cfg, dict):
+        # 其中一邊不是key-value 結構 -> 保留本地原始內容
+        log.warning("config.yaml 格式不是字典, 保留本地版本")
+        return _restore_config(local_data)
+
+    # 以新版本為基底, 套用本地值; 新版本新增的key 會保留
+    merged = _merge_dict(new_cfg, local_cfg)
+    try:
+        # sort_keys=False 保留上面合併後的key 順序
+        config_path.write_text(
+            yaml.safe_dump(merged, allow_unicode=True, sort_keys=False),
+            encoding="utf-8",
+        )
+    except OSError as exc:
+        log.warning("無法寫回合併後的config.yaml: %s", exc)
+        return False
+
+    log.info("已合併config.yaml")
     return True
 
 def _can_apply_update() -> bool:
@@ -267,7 +327,7 @@ def apply_pending_update() -> bool:
     if downloaded_sha is None:
         return False
 
-    # 備份config.yaml
+    # 先備份本地config.yaml, 套用後要用來合併
     backup_ok, config_data = _backup_config()
     if not backup_ok:
         return False
@@ -280,18 +340,19 @@ def apply_pending_update() -> bool:
         log.warning("git fetch 失敗: %s", fetch.stderr.strip() if fetch else "未知錯誤")
         return False
 
-    # 強制覆蓋本地
+    # 強制把追蹤檔案更新到FETCH_HEAD, 並同步本地.git; 未追蹤檔案不會被刪除
     reset = _git("reset", "--hard", "FETCH_HEAD")
     if reset is None or reset.returncode != 0:
         log.warning("git reset 失敗: %s", reset.stderr.strip() if reset else "未知錯誤")
         _restore_config(config_data)
         return False
 
-    # 還原config.yaml
-    if not _restore_config(config_data):
-        log.warning("更新已套用, 但config.yaml 還原失敗; 保留暫存以便下次重試")
+    # 合併config.yaml: 本地值優先, 補上新版本新增的設定
+    if not _merge_config(config_data):
+        log.warning("更新已套用, 但config.yaml 合併失敗; 保留暫存以便下次重試")
         return False
 
+    # 成功後才清除暫存; 失敗時保留以便下次重試
     _cleanup_update_dir()
     log.info("更新套用完成: %s", downloaded_sha[:8])
     return True
