@@ -1,3 +1,4 @@
+import os
 import sys
 import logging
 import subprocess
@@ -64,6 +65,12 @@ def start_updater() -> None:
         log.info("已啟動背景更新檢查")
     except OSError as e:
         log.warning(f"啟動更新程序失敗: {e}")
+
+def restart_program() -> None:
+    """用新的程式碼重新啟動目前程序"""
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os.execv(sys.executable, [sys.executable, *sys.argv])
 
 class CapAsk:
     def __init__(self):
@@ -198,10 +205,14 @@ if __name__ == '__main__':
     capask = CapAsk()
     load_logging(debug=bool(capask.cfg.get("debug", False)))
 
+    # 如果開啟auto_update
     if bool(capask.cfg.get("auto_update", True)):
-        start_updater()
+        from updater import apply_pending_update
+        if apply_pending_update(): # 如果暫存成功更新了本地
+            restart_program() # 重啟
+        start_updater() # 開啟背景更新檢查
     else:
-        log.info("auto_update 已關閉，跳過自動更新")
+        log.info("auto_update 已關閉，跳過自動更新與暫存套用")
 
     ask_ai = AiAsk(capask.cfg)
     capask.run()
