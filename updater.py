@@ -52,6 +52,29 @@ def _cleanup_update_dir() -> None:
     except OSError as e:
         log.warning("無法清理暫存目錄 %s: %s", UPDATE_DIR, e)
 
+def _get_local_commit_sha() -> str | None:
+    local = _git("rev-parse", "HEAD")
+    if local is None or local.returncode != 0:
+        log.warning("無法取得本地版本")
+        return None
+    return local.stdout.strip()
+
+def _get_downloaded_commit_sha() -> str | None:
+    downloaded_head = _git("rev-parse", "HEAD", cwd=UPDATE_DIR)
+    if downloaded_head is None or downloaded_head.returncode != 0:
+        log.warning("無法取得暫存版本")
+        return None
+    return downloaded_head.stdout.strip()
+
+def _is_ancestor(local_sha: str, downloaded_sha: str) -> bool:
+    """判斷 local_sha 是否為 downloaded_sha 的後代"""
+    ancestor = _git("merge-base", "--is-ancestor", local_sha, downloaded_sha, cwd=UPDATE_DIR)
+    if ancestor is None:
+        return False
+    if ancestor.returncode != 0:
+        return False
+    return True
+
 def _has_pending_update() -> bool:
     """檢查tmp/updater/.git 是否存在 (只檢查, 不套用)"""
     if (UPDATE_DIR / ".git").is_dir():
@@ -80,6 +103,32 @@ def _backup_config() -> tuple[bool, bytes | None]:
     log.info("已備份config.yaml (%d bytes)", len(data))
     return True, data
 
+def _can_apply_update() -> bool:
+    """確認暫存版本是本地版本的後代 (只檢查, 不套用)"""
+    if not _has_pending_update():
+        return False
+
+    # 獲取兩個SHA
+    local_sha = _get_local_commit_sha()
+    downloaded_sha = _get_downloaded_commit_sha()
+    # 檢查兩個SHA 是否為None
+    if local_sha is None:
+        return False
+    if downloaded_sha is None:
+        _cleanup_update_dir()
+        return False
+
+    # 兩個SHA 都不是None,
+    assert local_sha is not None
+    assert downloaded_sha is not None
+    if not _is_ancestor(local_sha, downloaded_sha):
+        log.warning("暫存版本不是本地版本的後代, 本地也許有未推送的提交")
+        _cleanup_update_dir()
+        return False
+
+    log.info("版本檢查通過: %s -> %s", local_sha[:8], downloaded_sha[:8])
+    return True
+
 def check_and_download() -> bool:
     """
     檢查目前分支是否有新提交, 有就下載到tmp/updater/ 下
@@ -106,11 +155,9 @@ def check_and_download() -> bool:
     log.info(f"Branch: {branch}")
 
     # 或取本地分支Commit SHA 哈希值
-    local = _git("rev-parse", "HEAD")
-    if local is None or local.returncode != 0:
-        log.warning("無法取得本地版本")
+    local_sha = _get_local_commit_sha()
+    if local_sha is None:
         return False
-    local_sha = local.stdout.strip()
     log.info(f"Local SHA: {local_sha[:8]}")
 
     # 先查詢遠端分支指向的提交, 避免沒有更新時仍然下載整個倉庫
@@ -156,18 +203,17 @@ def check_and_download() -> bool:
         return False
 
     # 以實際下載到的提交為準 (查詢與下載之間遠端可能又有新的提交)
-    downloaded_head = _git("rev-parse", "HEAD", cwd=UPDATE_DIR)
-    if downloaded_head is None or downloaded_head.returncode != 0:
-        log.warning("無法取得暫存版本")
+    downloaded_sha = _get_downloaded_commit_sha()
+    if downloaded_sha is None:
         _cleanup_update_dir()
         return False
-    downloaded_sha = downloaded_head.stdout.strip()
     log.info(f"downloaded_sha: {downloaded_sha}")
 
     # 只有遠端是本地後代時才保留, 避免覆蓋本地提交
     log.info("Check ancestor")
-    ancestor = _git("merge-base", "--is-ancestor", local_sha, downloaded_sha, cwd=UPDATE_DIR)
-    if ancestor is None or ancestor.returncode != 0:
+    assert local_sha is not None
+    assert downloaded_sha is not None
+    if not _is_ancestor(local_sha, downloaded_sha):
         log.warning("本地有未推送的提交或遠端已變更, 跳過自動更新")
         _cleanup_update_dir()
         return False
